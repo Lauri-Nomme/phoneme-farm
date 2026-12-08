@@ -34,6 +34,15 @@ pub struct WorkerSlot {
     pub state: Mutex<SlotState>,
 }
 
+async fn ping(conn: &mut UnixStream) -> bool {
+    let check = async {
+        send_frame(conn, PING, &[]).await?;
+        let (kind, _) = read_frame(conn).await?;
+        Ok::<bool, std::io::Error>(kind == PONG)
+    };
+    matches!(timeout(Duration::from_secs(1), check).await, Ok(Ok(true)))
+}
+
 pub struct Pool {
     pub cfg: Arc<Config>,
     pub slots: Vec<Arc<WorkerSlot>>,
@@ -167,7 +176,7 @@ impl Pool {
         ))
     }
 
-    pub async fn acquire(&self) -> Option<(Arc<WorkerSlot>, UnixStream, f64)> {
+    pub async fn acquire(self: &Arc<Self>) -> Option<(Arc<WorkerSlot>, UnixStream, f64)> {
         let started = Instant::now();
         let index = {
             let mut rx = self.idle_rx.lock().await;
@@ -178,12 +187,44 @@ impl Pool {
         };
         let wait_ms = started.elapsed().as_secs_f64() * 1000.0;
         let slot = self.slots[index].clone();
-        let conn = {
+        let cached = {
             let mut state = slot.state.lock().await;
-            let conn = state.conn.take()?;
-            state.busy = true;
-            conn
+            state.conn.take()
         };
+        // The worker closes idle connections after its 300 s read timeout. A
+        // PING costs microseconds over UDS and turns "first request after a
+        // quiet spell fails with EPIPE" into a transparent reconnect.
+        let cached = match cached {
+            Some(mut conn) => {
+                if ping(&mut conn).await {
+                    Some(conn)
+                } else {
+                    None
+                }
+            }
+            None => None,
+        };
+        let conn = match cached {
+            Some(conn) => conn,
+            None => match UnixStream::connect(&slot.path).await {
+                Ok(mut fresh) => {
+                    if ping(&mut fresh).await {
+                        fresh
+                    } else {
+                        self.fail(slot, "stale connection");
+                        return None;
+                    }
+                }
+                Err(_) => {
+                    self.fail(slot, "reconnect failed");
+                    return None;
+                }
+            },
+        };
+        {
+            let mut state = slot.state.lock().await;
+            state.busy = true;
+        }
         self.metrics
             .worker_busy
             .with_label_values(&[&index.to_string()])

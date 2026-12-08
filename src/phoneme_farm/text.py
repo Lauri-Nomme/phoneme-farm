@@ -119,7 +119,10 @@ def split_sentences(text: str, max_chars: int = 220) -> list[str]:
         m = re.search(r"([A-Za-z][A-Za-z.'\-]*)$", before) if before else None
         token = m.group(1) if m else ""
         word = token.lower()
-        single_initial = len(word) == 1 and word.isalpha()
+        # Only an uppercase single letter is a name initial ("J. Green").
+        # Lowercase "m." at the end of "p m." (a normalised initialism) does
+        # end the sentence.
+        single_initial = len(token) == 1 and token.isalpha() and token.isupper()
         # "U.S." / "p.m." — the dot is part of an initialism, not a sentence end
         dotted = "." in token
         decimal = 0 < i < n - 1 and text[i - 1].isdigit() and text[i + 1].isdigit()

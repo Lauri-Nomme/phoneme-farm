@@ -5,20 +5,39 @@ It advertises one extra voice, `remote:af`, which streams from the server
 instead of synthesising locally. Everything else (voice selection, the TTS
 framework contract, cancellation) stays the same.
 
-## Build
+## Server URL (runtime configurable)
+
+The engine resolves the base URL on every utterance, in this order:
+
+1. `Settings.Global` key `hayai_remote_tts_url` (where writable),
+2. SharedPreferences `hayai_remote` / `url`,
+3. `BuildConfig.REMOTE_TTS_URL` — the build-time default (`-PremoteTtsUrl=`),
+   empty by default.
+
+Set it from adb without rebuilding or restarting anything:
+
+```bash
+adb shell am broadcast \
+  -n dev.ahmedmohamed.hayaitts/.tts.RemoteConfigReceiver \
+  -a dev.ahmedmohamed.hayaitts.SET_REMOTE_TTS \
+  --es url http://tts.example.com:8777
+
+# confirm the value was stored
+adb logcat -d | grep HayaiRemote
+```
+
+The advertised `remote:af` voice appears once a URL is configured and the
+framework next lists voices; synthesis picks up a new URL immediately.
+`android:usesCleartextTraffic="true"` is required for plain HTTP. For anything
+beyond a trusted network, terminate TLS in a proxy and use `https://`.
+
+Build (the URL may also be baked in as a default):
 
 ```bash
 cd /tmp/opencode/hayai-src        # patched HayaiTTS tree
 ./gradlew :app:assembleRelease -PremoteTtsUrl=http://10.0.2.2:8777
 adb -s emulator-5554 install -r app/build/outputs/apk/release/app-x86_64-release.apk
 ```
-
-- `remoteTtsUrl` lands in `BuildConfig.REMOTE_TTS_URL`; empty (default) disables
-  the feature and the voice disappears from `onGetVoices()`.
-- The emulator reaches the host as `10.0.2.2`; a phone uses the LAN IP
-  (e.g. `http://192.0.2.10:8777`).
-- `android:usesCleartextTraffic="true"` is required for plain HTTP. For
-  anything beyond the LAN, terminate TLS in the proxy and use `https://`.
 
 ## How it works
 
@@ -36,24 +55,45 @@ onStop() → disconnect the connection (server stops at the next chunk)
 HTTP headers before it starts synthesising, so starting on headers would
 re-introduce the "playing while silent" bug.
 
+HTTP reads can return an odd byte count; the engine carries the stray byte so
+the 16-bit sample grid never shifts (that bug produced white noise).
+
 Failure behaviour: HTTP/connect errors call `callback.error()`; the framework
 falls back to the previously selected local voice (or the next engine).
 
-## Measured (emulator → server, 197-char / 3-sentence request)
+## Timing log
 
-| path | first audio | notes |
-|---|---|---|
-| local Kitten on the emulator | 1.37 s | RTF 0.24 |
-| **remote Kokoro (this server)** | **0.98 s** | TTFB 974 ms, server RTF 0.22 |
-| local Kokoro int8 on the phone | 4.2 s | RTF ~1.6 |
+Each utterance logs one line that splits client-visible latency:
 
-The client's `onStart` (985 ms) matches the server's `ttfb_ms` (974 ms), i.e. the
-reported start is the moment audio exists.
+```
+I HayaiTtsService: remote timing connect=4ms headers=4ms first_byte=520ms total=528ms
+```
+
+| field | meaning |
+|---|---|
+| `connect` | DNS + TCP (+ any connection-pool wait) |
+| `headers` | request sent → HTTP status/headers received (server dequeue + META) |
+| `first_byte` | headers → first PCM (server first-chunk synthesis) |
+| `total` | before `openConnection` → first PCM; equals `onStart` |
+
+## Measured (phone → server, 197-char / 4-chunk request)
+
+Paired 8-run medians; see `docs/DESIGN.md` §5.4 for ranges.
+
+| path | connect | headers | first byte | total |
+|---|---|---|---|---|
+| same LAN (`192.0.2.10`) | 4 ms | 4 ms | 446 ms | **500 ms** |
+| public hostname via tunnel | 72 ms | 91 ms | 446 ms | **640 ms** |
+| local Kitten on the emulator | — | — | — | 1370 ms |
+| local Kokoro int8 on the phone | — | — | — | 4200 ms |
+
+The first byte is server-side synthesis; the public path adds roughly two
+round trips. Use the LAN URL whenever the phone is on the same network.
 
 ## Voice metadata
 
 `GET /voices` lists providers and voices with `sample_rate`, `language`,
-`speakers`, `capabilities` and live `status` (`warm`/`cold`). A future engine
+`family`, `capabilities` and live `status` (`warm`/`cold`). A future engine
 build can fetch this list and expose every remote voice instead of the single
 hard-coded `remote:af`.
 

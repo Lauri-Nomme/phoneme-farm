@@ -1,6 +1,6 @@
 # Design — phoneme-farm
 
-Status: v1 implemented, v2 under evaluation.
+Status: v1.2 — Rust front + Rust workers, protocol unchanged (ADR 0007).
 Last measurement: 2026-12-08.
 
 ## 1. Problem
@@ -41,9 +41,11 @@ voice cloning, SSML, prosody control, offline app-side caching.
 │ TTS engine │  GET /tts?text&voice&speed&sid       │
 └────────────┘                                      ▼
                                         ┌──────────────────────┐
-                                        │ front (aiohttp)      │
+                                        │ front (axum, Rust)   │
                                         │  /tts /voices /health│
                                         │  /metrics /status    │
+                                        │  /debug/config       │
+                                        │  /debug/latency      │
                                         └──────────┬───────────┘
                                                    │ acquire warm worker
                                                    │ frame protocol over UDS
@@ -57,7 +59,10 @@ voice cloning, SSML, prosody control, offline app-side caching.
 ```
 
 - **Front** is async, owns HTTP, metrics, access logs, chunking, cancellation
-  (client disconnect → close worker socket).
+  (client disconnect → close worker socket). Since v1.2 it is Rust (`axum`),
+  with the same endpoints, metric names and JSON log shape as the Python front
+  it replaced; the Python front remains in the tree as the reference
+  implementation and for comparison.
 - **Workers** are separate *processes* (Rust by default since v1.1, Python as
   fallback) — both speak the same frame protocol: sherpa-onnx synthesis is CPU-bound and
   Python holds the GIL; processes give true parallelism and let each engine use
@@ -178,6 +183,53 @@ activation-quantisation overhead). The server uses **fp32**.
 Single-request TTFB is the first sentence's synthesis; concurrency 4 with 2
 workers is queue bound, as expected (add workers for throughput).
 
+### 5.4 Per-layer latency, v1.2 (Rust front, phone as client)
+
+Method: 8 paired runs per path; `/debug/latency` on the server and the
+engine's `remote timing connect=… headers=… first_byte=…` log line on the
+phone for the *same* request.
+
+Server internals:
+
+| layer | median | range |
+|---|---|---|
+| queue wait | 0.001 ms | 0–0.002 |
+| SYNTH frame → worker META (`dispatch_ms`) | 0.09 ms | 0.05–0.20 |
+| worker first-chunk synthesis (`first_pcm_ms`) | 446 ms | 437–489 |
+| front TTFB − `first_pcm_ms` | ≈ 0.5 ms | 0.3–1.5 |
+| front total − worker `synth_ms` | ≈ 0.6 ms | 0.3–1.8 |
+
+Phone → server, same LAN:
+
+| layer | median | range |
+|---|---|---|
+| DNS + TCP connect | 4 ms | 1–6 |
+| request → response headers | 4 ms | 3–8 |
+| headers → first audio (network + flush) | 45 ms | 8–88 |
+| **total to first audio** | **500 ms** | 446–538 |
+
+Phone → server via the public hostname (packets leave the LAN and come back
+through the tunnel):
+
+| layer | median | range |
+|---|---|---|
+| DNS + TCP connect | 72 ms | 0–100 (0 = pooled connection) |
+| request → response headers | 91 ms | 65–138 |
+| headers → first audio | 45 ms | 8–88 |
+| **total to first audio** | **640 ms** | 594–754 |
+
+Conclusions:
+
+- **~90 % of TTFB is Kokoro's first chunk** (`first_pcm_ms`); everything the
+  server controls (queue, protocol, HTTP framing, front runtime) is ≈ 1 ms.
+- The 8-word first chunk is what moved TTFB from 850 ms to ~450–500 ms; going
+  shorter trades prosody for tens of milliseconds.
+- The public path costs about two round trips (≈150–200 ms). A phone on the
+  same LAN should use the LAN address.
+- Python front → Rust front changed client-visible TTFB by less than the
+  run-to-run noise; the reasons for Rust are consistency and instrumentation,
+  not raw speed.
+
 ### 5.2.1 Rust worker (v1.1, no lexicon, espeak)
 
 | scenario | TTFB p50 / p95 | total p50 | RTF p50 |
@@ -243,11 +295,13 @@ requests (sentence-at-a-time clients).
    proxying to the Python workers over the frame protocol. Success criterion:
    p99 TTFB and CPU overhead at high concurrency; synthesis stays in workers.
    If the Rust front cannot beat Python by >15 % on p99, stop at Python.
-5. **Native Rust end-to-end** (optional) — bind sherpa-onnx via FFI and drop
-   Python entirely; only if measurements show the workers, not the front, are
-   the bottleneck for concurrency.
+5. **Native Rust end-to-end** (optional) — done for the hot path in v1.1
+   (Rust worker via the C API); the Python front remains as a reference.
 
-See `docs/decisions/0002-python-first.md` and `0004-rust-front.md`.
+Measured outcomes: the Rust front and the Python front differ by ~1 ms per
+request, and the HTTP+UDS protocol by <2 ms, so the v2 binary protocol was
+rejected (ADR 0007). See `docs/decisions/0002-python-first.md`,
+`0006-rust-worker.md` and `0007-protocol-and-layers.md`.
 
 ## 7.1 Iteration log
 
@@ -258,6 +312,9 @@ See `docs/decisions/0002-python-first.md` and `0004-rust-front.md`.
 | 2026-12-08 | number expansion in the text front-end | "3.5 percent" is now spoken |
 | 2026-12-08 | sherpa-onnx built from source with espeak (ADR 0006) | OOV solved without a lexicon |
 | 2026-12-08 | Rust synthesis worker (same frame protocol) | load 3.6 s → 0.71 s, RTF 0.196 → 0.183 |
+| 2026-12-08 | first streaming chunk capped at 8 words | TTFB 850 ms → 450–480 ms on the phone |
+| 2026-12-08 | Rust front (axum), `/debug/latency` (ADR 0007) | same endpoints/metrics; protocol+HTTP ≈ 1 ms |
+| 2026-12-08 | systemd + public port + runtime client URL | survives reboot; URL set by broadcast, no rebuild |
 
 ## 8. Failure modes
 
@@ -269,6 +326,8 @@ See `docs/decisions/0002-python-first.md` and `0004-rust-front.md`.
 | server down | Android engine falls back to the local voice (engine-side) |
 | slow network | TTFB grows by RTT; audio pacing unaffected (RTF < 1) |
 | worker busy (one connection per worker) | requests queue; `tts_queue_wait_seconds` shows it |
+| idle worker closes its 300 s socket | pool PINGs on acquire, reconnects transparently; no 502 |
+| stale client URL after a move | client re-reads the URL per utterance; no restart needed |
 
 ## 9. Security
 

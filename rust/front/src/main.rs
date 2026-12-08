@@ -20,7 +20,7 @@ use axum::http::{header, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Json, Response};
 use axum::routing::get;
 use axum::Router;
-use chrono::Utc;
+use chrono::Local;
 use serde::Serialize;
 use serde_json::{json, Value};
 use tokio::sync::{mpsc, Mutex};
@@ -74,7 +74,7 @@ struct LatencyRecord {
 }
 
 fn now_iso() -> String {
-    Utc::now().format("%Y-%m-%dT%H:%M:%S").to_string()
+    Local::now().format("%Y-%m-%dT%H:%M:%S").to_string()
 }
 
 fn request_id(app: &AppState) -> String {

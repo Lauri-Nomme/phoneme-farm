@@ -160,8 +160,16 @@ pub fn split_sentences(text: &str, max_chars: usize) -> Vec<String> {
         }
         let next_is_space = j >= n || chars[j].is_whitespace();
         let before: String = current.trim_end_matches(|c: char| matches!(c, '.' | '!' | '?' | '…' | '"' | '”' | '’' | ')' | ']')).to_string();
-        let token = re(r"([A-Za-z][A-Za-z.'\-]*)$").captures(&before).map(|c| c[1].to_lowercase()).unwrap_or_default();
-        let single_initial = token.chars().count() == 1 && token.chars().next().map(|c| c.is_alphabetic()).unwrap_or(false);
+        let raw_token = re(r"([A-Za-z][A-Za-z.'\-]*)$")
+            .captures(&before)
+            .map(|c| c[1].to_string())
+            .unwrap_or_default();
+        let token = raw_token.to_lowercase();
+        // Only an uppercase single letter is a name initial ("J. Green").
+        // Lowercase "m." at the end of "p m." is a former initialism and does
+        // end the sentence.
+        let single_initial = raw_token.chars().count() == 1
+            && raw_token.chars().next().map(|c| c.is_ascii_uppercase()).unwrap_or(false);
         let decimal = i > 0 && i + 1 < n && chars[i - 1].is_ascii_digit() && chars[i + 1].is_ascii_digit();
         let dotted = token.contains('.');
         let abbreviation = ABBREVIATIONS.iter().any(|a| *a == token);
@@ -212,4 +220,42 @@ pub fn prepare(text: &str, max_chars: usize, first_chunk_words: usize) -> Vec<St
         }
     }
     pieces.into_iter().filter(|p| !p.is_empty()).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn initials_and_numbers() {
+        assert_eq!(
+            normalise("Robert J. Green met with the U.S. delegation at 8 p.m. on Jan. 5."),
+            "Robert J Green met with the U S delegation at eight p m on January five."
+        );
+        assert_eq!(normalise("It costs $3.50 and 1,200 units."), "It costs three point five zero dollars and one thousand two hundred units.");
+    }
+
+    #[test]
+    fn first_chunk_is_bounded() {
+        let pieces = prepare(
+            "Robert J. Green met with the U.S. delegation at 8 p.m. on Jan. 5. They discussed the E.U. export rules.",
+            280,
+            8,
+        );
+        assert_eq!(pieces[0], "Robert J Green met with the U S,");
+        assert_eq!(pieces[1], "delegation at eight p m on January five.");
+        assert!(pieces[0].split_whitespace().count() <= 8);
+    }
+
+    #[test]
+    fn abbreviations_do_not_end_sentences() {
+        assert_eq!(split_sentences("Hello. World.", 280).len(), 2);
+        assert_eq!(split_sentences("Dr. Smith left. He was tired.", 280).len(), 2);
+        // A written "p m." ends the sentence; "p.m." normalises to "p m"
+        // without a dot (ambiguous with mid-sentence "8 p.m. on Jan 5"), so
+        // that one joins the next sentence. Harmless: first_chunk_words caps
+        // time-to-first-audio independently of sentence boundaries.
+        assert_eq!(split_sentences("It happened at eight p m. They left.", 280).len(), 2);
+        assert_eq!(normalise("It happened at 5 p.m. They left."), "It happened at five p m They left.");
+    }
 }
