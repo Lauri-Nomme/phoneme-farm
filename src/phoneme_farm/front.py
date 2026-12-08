@@ -26,6 +26,7 @@ from .protocol import (
     read_frame_async,
     send_json_async,
 )
+from .text import prepare
 from .voices import build_registry, providers_payload, voice_index
 
 log = logging.getLogger("phoneme_farm.front")
@@ -143,6 +144,7 @@ class App:
                 {
                     "request_id": request_id,
                     "text": text,
+                    "sentences": prepare(text),
                     "sid": sid,
                     "speed": speed,
                 },

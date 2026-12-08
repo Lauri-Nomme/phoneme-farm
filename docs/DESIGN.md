@@ -58,7 +58,8 @@ voice cloning, SSML, prosody control, offline app-side caching.
 
 - **Front** is async, owns HTTP, metrics, access logs, chunking, cancellation
   (client disconnect → close worker socket).
-- **Workers** are separate *processes*: sherpa-onnx synthesis is CPU-bound and
+- **Workers** are separate *processes* (Rust by default since v1.1, Python as
+  fallback) — both speak the same frame protocol: sherpa-onnx synthesis is CPU-bound and
   Python holds the GIL; processes give true parallelism and let each engine use
   `num_threads` without contention. Each worker loads its model once at boot
   and synthesises a priming sentence (`load_ms`, `warm=true` in `/status`).
@@ -177,6 +178,16 @@ activation-quantisation overhead). The server uses **fp32**.
 Single-request TTFB is the first sentence's synthesis; concurrency 4 with 2
 workers is queue bound, as expected (add workers for throughput).
 
+### 5.2.1 Rust worker (v1.1, no lexicon, espeak)
+
+| scenario | TTFB p50 / p95 | total p50 | RTF p50 |
+|---|---|---|---|
+| 2 workers, serial, 10 runs | 925 / 1095 ms | 2.32 s | 0.183 |
+
+Engine load 0.71 s (vs 3.57 s with the augmented lexicon). Same audio for the
+same text, OOV words included. The Rust worker is the default; the Python
+worker remains for hosts without the C++ build.
+
 HTTP overhead is ~2 ms: access log `synth_ms=2275` vs `total_ms=2277` for the
 same request. The wire protocol is not the bottleneck for single requests.
 
@@ -245,6 +256,8 @@ See `docs/decisions/0002-python-first.md` and `0004-rust-front.md`.
 | 2026-12-08 | v1 front + warm pool + metrics | TTFB 879 ms p50, RTF 0.196, HTTP overhead 2 ms |
 | 2026-12-08 | lexicon augmentation (ADR 0005) | OOV 7.8 % → 0 on sample; load 1.1 s → 3.6 s |
 | 2026-12-08 | number expansion in the text front-end | "3.5 percent" is now spoken |
+| 2026-12-08 | sherpa-onnx built from source with espeak (ADR 0006) | OOV solved without a lexicon |
+| 2026-12-08 | Rust synthesis worker (same frame protocol) | load 3.6 s → 0.71 s, RTF 0.196 → 0.183 |
 
 ## 8. Failure modes
 

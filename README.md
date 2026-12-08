@@ -23,6 +23,9 @@ audible gaps. On this box (i7-14700K) the same model runs at RTF ~0.28 with
 
 - v1: Python front + worker pool, warm models, voice registry, Prometheus
   metrics, JSON logs, chunked PCM16 protocol. **Usable.**
+- v1.1: Rust synthesis worker built against sherpa-onnx from source with
+  espeak-ng — no lexicon, no Python wheel on the hot path. Engine load 0.7 s,
+  RTF 0.18. Python worker remains as a fallback.
 - v2 (planned): binary protocol over a persistent connection, Rust front.
   See `docs/DESIGN.md` for the measurements that drive it.
 
@@ -32,15 +35,23 @@ audible gaps. On this box (i7-14700K) the same model runs at RTF ~0.28 with
 python3 -m venv venv && . venv/bin/activate
 pip install -r requirements.txt
 
-# models (not in git): Kokoro fp32 + lexicon
+# models (not in git): Kokoro fp32 (no lexicon needed with the Rust worker)
 export PHONEME_FARM_MODEL_DIR=$HOME/dev/phoneme-farm/models/kokoro-en-v0_19
-export PHONEME_FARM_LEXICON=$PHONEME_FARM_MODEL_DIR/lexicon-us-en.txt
 
-./scripts/run.sh          # front on :8777, 4 warm workers
+# Rust worker: sherpa-onnx from source (espeak-ng included) ~10 min
+./scripts/build_sherpa.sh
+./scripts/build_worker_rs.sh
+
+PF_WORKER_BIN=$PWD/rust/worker/target/release/phoneme-worker \
+  ./scripts/run.sh          # front on :8777, 2 warm workers
 curl 'http://127.0.0.1:8777/health' | jq
 curl 'http://127.0.0.1:8777/voices' | jq
 curl -N 'http://127.0.0.1:8777/tts?text=Hello%20world&voice=af' -o out.pcm
 ```
+
+Without `PF_WORKER_BIN` the pool runs the Python worker, which needs the
+sherpa-onnx wheel and (for English Kokoro) the augmented lexicon — see
+`scripts/build_lexicon.py` and ADR 0005.
 
 ## Endpoints
 
@@ -67,6 +78,7 @@ src/phoneme_farm/
 docs/
   DESIGN.md        architecture, measurements, iterations
   decisions/       ADRs (protocol, python-first, observability, rust)
+rust/worker/       Rust synthesis worker (sherpa C API via pf_shim.c)
 bench/
   bench.py         latency/throughput harness (TTFB, RTF, concurrency)
 scripts/

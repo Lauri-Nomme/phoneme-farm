@@ -148,6 +148,9 @@ def _synthesise(
     try:
         req = payload if isinstance(payload, dict) else json.loads(payload)
         text = str(req["text"])
+        sentences = req.get("sentences")
+        if sentences is not None and not isinstance(sentences, list):
+            sentences = None
         sid = int(req.get("sid", 0))
         speed = float(req.get("speed", cfg.speed))
     except (KeyError, ValueError, TypeError, json.JSONDecodeError) as exc:
@@ -188,6 +191,7 @@ def _synthesise(
             speed,
             emit,
             max_chars=cfg.max_text_chars,
+            sentences=[str(x) for x in sentences] if sentences else None,
         )
         stats.update({"sid": sid, "voice": cfg.voice_id_for(sid)})
         send_json(conn, DONE, stats)

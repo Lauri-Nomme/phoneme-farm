@@ -6,6 +6,7 @@ import contextlib
 import logging
 import multiprocessing as mp
 import os
+import subprocess
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -18,11 +19,26 @@ from .worker import worker_main
 log = logging.getLogger("phoneme_farm.pool")
 
 
+def _alive(proc) -> bool:
+    poll = getattr(proc, "poll", None)
+    if callable(poll):
+        return poll() is None
+    return proc.is_alive()
+
+
+def _wait(proc, timeout: float) -> None:
+    poll = getattr(proc, "poll", None)
+    if callable(poll):
+        proc.wait(timeout=timeout)
+    else:
+        proc.join(timeout=timeout)
+
+
 @dataclass
 class Worker:
     index: int
     path: Path
-    proc: mp.Process | None = None
+    proc: mp.Process | subprocess.Popen | None = None
     reader: asyncio.StreamReader | None = None
     writer: asyncio.StreamWriter | None = None
     info: dict = field(default_factory=dict)
@@ -45,13 +61,30 @@ class Pool:
         worker.path.parent.mkdir(parents=True, exist_ok=True)
         with contextlib.suppress(FileNotFoundError):
             worker.path.unlink()
-        proc = self._ctx.Process(
-            target=worker_main,
-            args=(worker.index, str(worker.path), self.cfg),
-            name=f"phoneme-worker-{worker.index}",
-            daemon=True,
-        )
-        proc.start()
+        if self.cfg.worker_bin:
+            proc = subprocess.Popen(
+                [
+                    self.cfg.worker_bin,
+                    "--socket", str(worker.path),
+                    "--index", str(worker.index),
+                    "--model", str(self.cfg.model_dir / self.cfg.model_file),
+                    "--voices", str(self.cfg.model_dir / "voices.bin"),
+                    "--tokens", str(self.cfg.model_dir / "tokens.txt"),
+                    "--data-dir", str(self.cfg.model_dir / "espeak-ng-data"),
+                    "--lang", self.cfg.language,
+                    "--threads", str(self.cfg.threads_per_worker),
+                ],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+        else:
+            proc = self._ctx.Process(
+                target=worker_main,
+                args=(worker.index, str(worker.path), self.cfg),
+                name=f"phoneme-worker-{worker.index}",
+                daemon=True,
+            )
+            proc.start()
         worker.proc = proc
         worker.started_at = time.time()
 
@@ -94,11 +127,12 @@ class Pool:
             if worker.writer:
                 with contextlib.suppress(Exception):
                     worker.writer.close()
-            if worker.proc and worker.proc.is_alive():
+            if worker.proc and _alive(worker.proc):
                 worker.proc.terminate()
         for worker in self.workers:
             if worker.proc:
-                worker.proc.join(timeout=3)
+                with contextlib.suppress(Exception):
+                    _wait(worker.proc, 3)
 
     async def _restart(self, worker: Worker) -> None:
         if self._closed:
@@ -108,9 +142,10 @@ class Pool:
         if worker.writer:
             with contextlib.suppress(Exception):
                 worker.writer.close()
-        if worker.proc and worker.proc.is_alive():
+        if worker.proc and _alive(worker.proc):
             worker.proc.terminate()
-            worker.proc.join(timeout=2)
+            with contextlib.suppress(Exception):
+                _wait(worker.proc, 2)
         self._spawn(worker)
         try:
             await self._connect(worker, time.monotonic() + 60)

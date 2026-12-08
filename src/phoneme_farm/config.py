@@ -65,6 +65,10 @@ class Config:
     request_timeout: float = _env_float("PF_REQUEST_TIMEOUT", 120.0)
     log_level: str = os.environ.get("PF_LOG_LEVEL", "INFO")
 
+    # Path to the Rust worker binary. When empty the Python worker is used
+    # (requires the sherpa-onnx wheel and a lexicon for English Kokoro).
+    worker_bin: str = os.environ.get("PF_WORKER_BIN", "")
+
     # speakers of kokoro-en-v0_19, in model order (sid == index)
     speakers: tuple[str, ...] = field(
         default=(
@@ -107,6 +111,7 @@ class Config:
             "speed": self.speed,
             "max_text_chars": self.max_text_chars,
             "speakers": list(self.speakers),
+            "worker_bin": self.worker_bin,
         }
 
 

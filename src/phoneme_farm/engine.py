@@ -87,9 +87,10 @@ class Engine:
         emit: PcmSink,
         *,
         max_chars: int,
+        sentences: list[str] | None = None,
     ) -> dict:
         """Stream PCM to `emit`; returns timing statistics."""
-        sentences = prepare(text, max_chars=max_chars)
+        sentences = sentences or prepare(text, max_chars=max_chars)
         if not sentences:
             return {
                 "sentences": 0,
