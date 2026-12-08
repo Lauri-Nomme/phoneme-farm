@@ -138,6 +138,7 @@ class Pool:
         if self._closed:
             return
         metrics.WORKER_UP.labels(worker=str(worker.index)).set(0)
+        metrics.WORKER_RESTARTS.labels(worker=str(worker.index)).inc()
         log.warning("restarting worker=%d", worker.index)
         if worker.writer:
             with contextlib.suppress(Exception):
@@ -198,7 +199,8 @@ class Pool:
                 }
                 for w in self.workers
             ],
-            "queue_waiting": self._queue.qsize(),
+            "idle_workers": self._queue.qsize(),
+            "busy_workers": sum(1 for w in self.workers if w.busy),
             "threads_per_worker": self.cfg.threads_per_worker,
         }
 

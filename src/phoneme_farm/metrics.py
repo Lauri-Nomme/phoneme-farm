@@ -65,6 +65,12 @@ WORKER_BUSY = Gauge(
     ["worker"],
 )
 
+WORKER_RESTARTS = Counter(
+    "worker_restarts_total",
+    "Worker process restarts (crash or connection loss)",
+    ["worker"],
+)
+
 WORKER_UP = Gauge(
     "worker_up",
     "1 while a worker process is alive and answering",
