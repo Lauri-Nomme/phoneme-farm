@@ -31,8 +31,9 @@ directory containing `libsherpa-onnx-c-api.so` and `libonnxruntime.so`.
 
 ## 2. systemd
 
-`packaging/phoneme-farm.service` is a template — edit paths, user and worker
-count, then:
+`packaging/phoneme-farm.service` is a template: it assumes the checkout at
+`/srv/phoneme-farm` and a dedicated `phoneme-farm` user. Create the user and
+edit paths/counts if yours differ, then:
 
 ```bash
 sudo cp packaging/phoneme-farm.service /etc/systemd/system/
