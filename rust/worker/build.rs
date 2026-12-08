@@ -1,4 +1,6 @@
 fn main() {
+    println!("cargo:rerun-if-env-changed=SHERPA_SRC");
+    println!("cargo:rerun-if-env-changed=SHERPA_LIB_DIR");
     let sherpa = std::env::var("SHERPA_SRC").unwrap_or_else(|_| "/tmp/opencode/sherpa-src".into());
     let libdir = std::env::var("SHERPA_LIB_DIR")
         .unwrap_or_else(|_| format!("{sherpa}/build/lib"));

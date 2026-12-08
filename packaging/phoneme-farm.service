@@ -1,0 +1,33 @@
+[Unit]
+Description=phoneme-farm TTS server (Rust front + warm worker pool)
+Documentation=https://github.com/Lauri-Nomme/phoneme-farm
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=phoneme-farm
+Group=phoneme-farm
+WorkingDirectory=/srv/dev/phoneme-farm
+Environment=PF_MODEL_DIR=/srv/dev/phoneme-farm/models/kokoro-en-v0_19
+Environment=PF_WORKERS=2
+Environment=PF_THREADS=8
+Environment=PF_PORT=8777
+Environment=PF_FIRST_CHUNK_WORDS=8
+Environment=PF_WORKER_BIN=/srv/dev/phoneme-farm/rust/worker/target/release/phoneme-worker
+Environment=LD_LIBRARY_PATH=/srv/dev/phoneme-farm/vendor/sherpa-onnx/lib
+ExecStart=/srv/dev/phoneme-farm/rust/front/target/release/phoneme-front
+Restart=always
+RestartSec=2
+TimeoutStopSec=10
+LimitNOFILE=65536
+NoNewPrivileges=true
+PrivateTmp=false
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/tmp/phoneme-farm
+# Workers need to write their sockets and read the model under the repo.
+ReadOnlyPaths=/srv/dev/phoneme-farm
+
+[Install]
+WantedBy=multi-user.target

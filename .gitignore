@@ -6,3 +6,4 @@ __pycache__/
 models/
 vendor/
 rust/worker/target/
+rust/front/target/
