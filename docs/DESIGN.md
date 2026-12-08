@@ -194,7 +194,7 @@ same request. The wire protocol is not the bottleneck for single requests.
 TTFB = first sentence synthesis. Because RTF < 1, playback never starves after
 the first chunk.
 
-### 5.3 Lexicon iteration (2026-12-08)
+### 5.3 Lexicon iteration (2026-12-08, superseded by ADR 0006)
 
 The first end-to-end run dropped 7.8 % of words because English Kokoro
 tokenises via a lexicon and skips unknown words (ADR 0005). After building

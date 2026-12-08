@@ -1,6 +1,6 @@
 # 0005 — English Kokoro requires a lexicon; OOV words are silently dropped
 
-Status: accepted.
+Status: superseded by ADR 0006 for the default worker; kept for the Python-worker fallback and as a record of the failure mode.
 
 ## Context
 
