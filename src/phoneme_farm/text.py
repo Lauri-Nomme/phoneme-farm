@@ -158,6 +158,25 @@ def split_sentences(text: str, max_chars: int = 220) -> list[str]:
     return bounded
 
 
-def prepare(text: str, max_chars: int = 220) -> list[str]:
-    """Normalise then split; the unit the engine streams."""
-    return split_sentences(normalise(text), max_chars=max_chars)
+def prepare(
+    text: str,
+    max_chars: int = 220,
+    first_chunk_words: int = 0,
+) -> list[str]:
+    """Normalise then split; the unit the engine streams.
+
+    `first_chunk_words` caps the first chunk at a word boundary and appends a
+    comma for clause intonation. Kokoro emits no audio before a sentence is
+    fully generated, so time-to-first-audio equals the first chunk's synthesis
+    time; a shorter first chunk is the only way to start sooner.
+    """
+    pieces = split_sentences(normalise(text), max_chars=max_chars)
+    if first_chunk_words > 0 and pieces:
+        words = pieces[0].split()
+        if len(words) > first_chunk_words:
+            head = " ".join(words[:first_chunk_words]).rstrip(",:;")
+            tail = " ".join(words[first_chunk_words:])
+            if not head.endswith((".", "!", "?")):
+                head += ","
+            pieces = [head, tail] + pieces[1:]
+    return [p for p in pieces if p]

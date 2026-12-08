@@ -144,7 +144,7 @@ class App:
                 {
                     "request_id": request_id,
                     "text": text,
-                    "sentences": prepare(text),
+                    "sentences": prepare(text, first_chunk_words=self.cfg.first_chunk_words),
                     "sid": sid,
                     "speed": speed,
                 },

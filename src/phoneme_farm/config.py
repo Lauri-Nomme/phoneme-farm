@@ -58,6 +58,8 @@ class Config:
     speed: float = _env_float("PF_SPEED", 1.0)
 
     max_text_chars: int = _env_int("PF_MAX_TEXT", 4000)
+    # Cap the first streaming chunk (words) so time-to-first-audio is bounded.
+    first_chunk_words: int = _env_int("PF_FIRST_CHUNK_WORDS", 8)
     socket_dir: Path = Path(
         os.environ.get("PF_SOCKET_DIR", "/tmp/phoneme-farm")
     )
@@ -110,6 +112,7 @@ class Config:
             "default_voice": self.default_voice,
             "speed": self.speed,
             "max_text_chars": self.max_text_chars,
+            "first_chunk_words": self.first_chunk_words,
             "speakers": list(self.speakers),
             "worker_bin": self.worker_bin,
         }
