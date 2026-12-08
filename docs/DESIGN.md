@@ -167,15 +167,34 @@ frames and logs, so a slow request can be followed across the hop.
 int8 is ~3× slower on x86 as well (the model is mixed precision and pays
 activation-quantisation overhead). The server uses **fp32**.
 
-### 5.2 End-to-end, Python v1 (front + 1 worker, 16 threads)
+### 5.2 End-to-end, Python v1 (front + pool, 8 threads/worker, 197 chars)
 
-| request | audio | TTFB | total | RTF |
-|---|---|---|---|---|
-| 38 chars, 1 sentence | 2.27 s | 0.64 s | 0.64 s | 0.28 |
-| 197 chars, 3 sentences | 11.67 s | **0.586 s** | 3.32 s | 0.285 |
+| scenario | TTFB p50 / p95 | total p50 | RTF p50 |
+|---|---|---|---|
+| 1 worker, 1 request at a time | 879 / 1013 ms | 2.52 s | 0.196 |
+| 2 workers, 4 concurrent requests | 4 397 / 5 490 ms | 6.60 s | 0.514 |
+
+Single-request TTFB is the first sentence's synthesis; concurrency 4 with 2
+workers is queue bound, as expected (add workers for throughput).
+
+HTTP overhead is ~2 ms: access log `synth_ms=2275` vs `total_ms=2277` for the
+same request. The wire protocol is not the bottleneck for single requests.
 
 TTFB = first sentence synthesis. Because RTF < 1, playback never starves after
 the first chunk.
+
+### 5.3 Lexicon iteration (2026-12-08)
+
+The first end-to-end run dropped 7.8 % of words because English Kokoro
+tokenises via a lexicon and skips unknown words (ADR 0005). After building
+`lexicon-aug.txt` (1 169 224 entries, espeak-generated inflections) and adding
+number expansion:
+
+- same text, audio 10.95 s → 12.90 s (the previously dropped words are spoken)
+- OOV warnings for that text: none
+- engine load 1.07 s → 3.57 s (parsing 1.17 M lexicon lines, once per worker)
+
+
 
 ### 5.3 Reference points (the phone we are replacing)
 
@@ -207,6 +226,8 @@ requests (sentence-at-a-time clients).
    (length-prefixed: `u32 request_id | JSON header | PCM frames | END`) over
    TCP; keep HTTP for compatibility. Success criterion: lower p99 TTFB and
    lower per-request overhead at 20+ concurrent requests, not raw RTF.
+   Note from v1: HTTP overhead is ~2 ms per request; the case for v2 is
+   connection reuse and cancellation semantics, not throughput.
 4. **Rust front** — same wire protocol, `tokio` + `axum` (or raw `tokio` TCP),
    proxying to the Python workers over the frame protocol. Success criterion:
    p99 TTFB and CPU overhead at high concurrency; synthesis stays in workers.
@@ -217,6 +238,14 @@ requests (sentence-at-a-time clients).
 
 See `docs/decisions/0002-python-first.md` and `0004-rust-front.md`.
 
+## 7.1 Iteration log
+
+| date | change | evidence |
+|---|---|---|
+| 2026-12-08 | v1 front + warm pool + metrics | TTFB 879 ms p50, RTF 0.196, HTTP overhead 2 ms |
+| 2026-12-08 | lexicon augmentation (ADR 0005) | OOV 7.8 % → 0 on sample; load 1.1 s → 3.6 s |
+| 2026-12-08 | number expansion in the text front-end | "3.5 percent" is now spoken |
+
 ## 8. Failure modes
 
 | failure | behaviour |
@@ -226,6 +255,7 @@ See `docs/decisions/0002-python-first.md` and `0004-rust-front.md`.
 | client disconnect | worker socket closed, generation stops at next chunk callback |
 | server down | Android engine falls back to the local voice (engine-side) |
 | slow network | TTFB grows by RTT; audio pacing unaffected (RTF < 1) |
+| worker busy (one connection per worker) | requests queue; `tts_queue_wait_seconds` shows it |
 
 ## 9. Security
 

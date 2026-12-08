@@ -146,7 +146,7 @@ def _synthesise(
     cfg: Config,
 ) -> None:
     try:
-        req = json.loads(payload)
+        req = payload if isinstance(payload, dict) else json.loads(payload)
         text = str(req["text"])
         sid = int(req.get("sid", 0))
         speed = float(req.get("speed", cfg.speed))
