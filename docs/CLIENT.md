@@ -94,16 +94,26 @@ Paired 8-run medians; see `docs/DESIGN.md` §5.4 for ranges.
 The first byte is server-side synthesis; the public path adds roughly two
 round trips. Use the LAN URL whenever the phone is on the same network.
 
-## Voice metadata
+## Voice metadata and discovery
 
 `GET /voices` lists providers and voices with `sample_rate`, `language`,
-`family`, `capabilities` and live `status` (`warm`/`cold`). A future engine
-build can fetch this list and expose every remote voice instead of the single
-hard-coded `remote:af`.
+`family`, `capabilities` and live `status` (`warm`/`cold`).
+
+The engine consumes it: `onGetVoices()` advertises every voice the configured
+server registers, named `remote:<id>` (today all eleven Kokoro speakers:
+`remote:af`, `remote:af_bella`, … `remote:bm_lewis`). Discovery rules:
+
+- the first voice-list query after a URL change fetches the list once, on a
+  daemon thread with short timeouts (the calling thread waits up to 1.2 s);
+- the list is cached for 60 s and refreshed in the background afterwards;
+- until discovery succeeds, `remote:af` is advertised as a fallback;
+- validation and synthesis use the same `remote:<id>` name, which the server
+  maps to a speaker id, so adding a voice server-side needs no app change.
 
 ## Next
 
-- Voice list from `/voices` (no hard-coded `af`).
 - Fallback to local synthesis on network failure instead of `callback.error()`
   (today the framework handles it at the engine level).
 - Auth token (`Authorization: Bearer`) once the server leaves the LAN.
+- Push a voice-list-changed notification so the framework refreshes without a
+  settings visit (today the 60 s TTL covers it).
