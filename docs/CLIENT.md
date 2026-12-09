@@ -14,7 +14,11 @@ The engine resolves the base URL on every utterance, in this order:
 3. `BuildConfig.REMOTE_TTS_URL` — the build-time default (`-PremoteTtsUrl=`),
    empty by default.
 
-Set it from adb without rebuilding or restarting anything:
+It can be edited in the app: **Settings → Performance & hardware → Remote TTS
+server** (tap the row, enter the base URL, Save). The change applies to the
+next utterance; no restart. Clearing the field disables the remote voice.
+
+The same store can be written from adb for scripting:
 
 ```bash
 adb shell am broadcast \
